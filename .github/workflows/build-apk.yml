@@ -1,0 +1,128 @@
+name: Build Evangelho de Musak Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK (Platform 35 & Build-Tools 35.0.0)
+        run: |
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME/cmdline-tools" >&2
+            exit 1
+          fi
+
+          if [ ! -w "$ANDROID_HOME" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$ANDROID_HOME"
+          fi
+
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -o pipefail
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies from lockfile
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build static web bundle
+        run: npm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Make Gradle Wrapper executable
+        run: chmod +x android/gradlew
+
+      - name: Build Release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare named APK and artifact metadata
+        id: apk_meta
+        run: |
+          RAW_APK="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            echo "Release APK not found at $RAW_APK" >&2
+            exit 1
+          fi
+
+          readarray -t META < <(node -e '
+            const fs = require("fs");
+            const cap = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const translations = fs.readFileSync("src/i18n/translations.ts", "utf8");
+
+            const appName = String(cap.appName || "Evangelho de Musak")
+              .replace(/[":<>|*?\\/\r\n]+/g, " ")
+              .trim();
+
+            const footerMatch = translations.match(/footerVersion:\s*[\x27"]([^\x27"]+)[\x27"]/);
+            const rawFooter = footerMatch ? footerMatch[1] : String(pkg.version || "1.0");
+            const verMatch = rawFooter.match(/(\d+(?:\.\d+)*)/);
+            const footerVersion = verMatch ? verMatch[1] : String(pkg.version || "1.0");
+
+            console.log(appName);
+            console.log(footerVersion);
+          ')
+
+          APP_NAME="${META[0]}"
+          APP_VERSION="${META[1]}"
+          APK_FILENAME="${APP_NAME}.apk"
+          ARTIFACT_NAME="${APP_NAME} ${APP_VERSION}"
+
+          mkdir -p dist-apk
+          cp "$RAW_APK" "dist-apk/${APK_FILENAME}"
+          ls -lh "dist-apk/${APK_FILENAME}"
+
+          echo "artifact_name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=dist-apk/${APK_FILENAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk_meta.outputs.artifact_name }}
+          path: ${{ steps.apk_meta.outputs.apk_path }}
+          if-no-files-found: error
