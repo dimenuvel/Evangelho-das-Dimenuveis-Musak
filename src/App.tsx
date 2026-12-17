@@ -9,6 +9,7 @@ import { HomeStage } from './components/HomeStage';
 import { detectDefaultLanguage, translations } from './i18n/translations';
 import type {
   Album,
+  DeviceSortPreference,
   DeviceTrack,
   EqualizerSettings,
   Language,
@@ -16,14 +17,17 @@ import type {
   Track,
 } from './types/musak';
 import {
+  DEFAULT_DEVICE_SORT,
   deleteAlbumAndTracks,
   deleteTrackRecordAndFiles,
   getAllAlbums,
   getAllTracks,
+  loadDeviceSortPreference,
   loadEqualizerPreference,
   loadLanguagePreference,
   loadThemePreference,
   saveAlbum,
+  saveDeviceSortPreference,
   saveEqualizerPreference,
   saveLanguagePreference,
   saveThemePreference,
@@ -102,6 +106,9 @@ export default function App() {
 
   // Device Music State (standalone player without creating albums)
   const [deviceTracks, setDeviceTracks] = useState<DeviceTrack[]>([]);
+  const [deviceSort, setDeviceSort] = useState<DeviceSortPreference>(() => ({
+    ...DEFAULT_DEVICE_SORT,
+  }));
   const [deviceScanning, setDeviceScanning] = useState(false);
   const [devicePermissionGranted, setDevicePermissionGranted] = useState<boolean | null>(null);
   const [deviceScanError, setDeviceScanError] = useState<string | null>(null);
@@ -142,10 +149,11 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     async function init() {
-      const [prefLang, prefTheme, prefEq, loadedAlbums, loadedTracks] = await Promise.all([
+      const [prefLang, prefTheme, prefEq, prefSort, loadedAlbums, loadedTracks] = await Promise.all([
         loadLanguagePreference(),
         loadThemePreference(),
         loadEqualizerPreference(),
+        loadDeviceSortPreference(),
         getAllAlbums(),
         getAllTracks(),
       ]);
@@ -154,6 +162,7 @@ export default function App() {
       setLanguage(prefLang);
       setTheme(prefTheme);
       setEqualizer(prefEq);
+      setDeviceSort(prefSort);
       applyThemeClass(prefTheme);
       setAlbums(loadedAlbums);
       setTracks(verifiedTracks);
@@ -197,6 +206,23 @@ export default function App() {
     setEqualizer(nextEq);
     await saveEqualizerPreference(nextEq);
   }, []);
+
+  const handleDeviceSortChange = useCallback(async (nextSort: DeviceSortPreference) => {
+    setDeviceSort(nextSort);
+    await saveDeviceSortPreference(nextSort);
+  }, []);
+
+  const scrollToTop = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, []);
+
+  useEffect(() => {
+    scrollToTop();
+  }, [activeTab, libraryMode, selectedAlbumId, settingsSubView, scrollToTop]);
 
   useEffect(() => {
     document.title = t.appName;
@@ -546,6 +572,7 @@ export default function App() {
               setActiveTab('library');
               setSettingsSubView('main');
               setSelectedAlbumId(null);
+              scrollToTop();
             }}
             className="flex items-center gap-2.5 min-h-[44px] min-w-0 text-left"
           >
@@ -563,6 +590,7 @@ export default function App() {
                 setActiveTab('library');
                 setSettingsSubView('main');
                 setSelectedAlbumId(null);
+                scrollToTop();
               }}
               className={`min-h-[44px] px-1 transition-colors whitespace-nowrap ${
                 activeTab === 'library'
@@ -577,6 +605,7 @@ export default function App() {
               onClick={() => {
                 setActiveTab('settings');
                 setSettingsSubView('main');
+                scrollToTop();
               }}
               className={`min-h-[44px] px-1 transition-colors whitespace-nowrap ${
                 activeTab === 'settings'
@@ -687,6 +716,8 @@ export default function App() {
                       }
                     }}
                     onEditId3={(tr) => setEditingId3Track(tr)}
+                    sortPreference={deviceSort}
+                    onChangeSort={(nextSort) => void handleDeviceSortChange(nextSort)}
                   />
                 ) : albums.length === 0 ? (
                   /* Quiet Empty Album State */
@@ -844,6 +875,7 @@ export default function App() {
               setActiveTab('library');
               setSettingsSubView('main');
               setSelectedAlbumId(null);
+              scrollToTop();
             }}
             className={`flex flex-col items-center justify-center gap-0.5 ${
               activeTab === 'library'
@@ -860,6 +892,7 @@ export default function App() {
             onClick={() => {
               setActiveTab('settings');
               setSettingsSubView('main');
+              scrollToTop();
             }}
             className={`flex flex-col items-center justify-center gap-0.5 ${
               activeTab === 'settings'

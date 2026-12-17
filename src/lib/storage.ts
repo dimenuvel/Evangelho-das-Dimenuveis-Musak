@@ -1,6 +1,8 @@
 import { Preferences } from '@capacitor/preferences';
 import type {
   Album,
+  DeviceSortField,
+  DeviceSortPreference,
   EqualizerPresetId,
   EqualizerSettings,
   Language,
@@ -25,6 +27,21 @@ const STORE_BLOBS = 'media_blobs';
 const KEY_LANGUAGE = 'musak_language';
 const KEY_THEME = 'musak_theme';
 const KEY_EQUALIZER = 'musak_equalizer';
+const KEY_DEVICE_SORT = 'musak_device_sort';
+
+export const DEFAULT_DEVICE_SORT: DeviceSortPreference = {
+  field: 'title',
+  direction: 'asc',
+};
+
+const VALID_SORT_FIELDS = new Set<DeviceSortField>([
+  'title',
+  'fileName',
+  'date',
+  'size',
+  'artist',
+  'duration',
+]);
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -147,6 +164,31 @@ export async function saveEqualizerPreference(settings: EqualizerSettings): Prom
   await Preferences.set({
     key: KEY_EQUALIZER,
     value: JSON.stringify(settings),
+  });
+}
+
+export async function loadDeviceSortPreference(): Promise<DeviceSortPreference> {
+  try {
+    const { value } = await Preferences.get({ key: KEY_DEVICE_SORT });
+    if (value) {
+      const parsed = JSON.parse(value) as Partial<DeviceSortPreference>;
+      const field: DeviceSortField =
+        parsed.field && VALID_SORT_FIELDS.has(parsed.field)
+          ? parsed.field
+          : DEFAULT_DEVICE_SORT.field;
+      const direction = parsed.direction === 'desc' ? 'desc' : 'asc';
+      return { field, direction };
+    }
+  } catch {
+    // ignore malformed preference
+  }
+  return { ...DEFAULT_DEVICE_SORT };
+}
+
+export async function saveDeviceSortPreference(pref: DeviceSortPreference): Promise<void> {
+  await Preferences.set({
+    key: KEY_DEVICE_SORT,
+    value: JSON.stringify(pref),
   });
 }
 

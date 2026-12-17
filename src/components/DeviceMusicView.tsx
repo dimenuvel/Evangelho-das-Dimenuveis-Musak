@@ -15,7 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import type { TranslationDictionary } from '../i18n/translations';
-import type { DeviceTrack } from '../types/musak';
+import type {
+  DeviceSortField,
+  DeviceSortPreference,
+  DeviceTrack,
+} from '../types/musak';
 import { fetchNativeArtwork, getCachedNativeArtwork } from '../lib/deviceArtworkLoader';
 import { isAndroidNative } from '../lib/nativeBridge';
 import { ArtworkBox } from './ArtworkBox';
@@ -99,6 +103,8 @@ interface DeviceMusicViewProps {
   onPlayTrack: (track: DeviceTrack, queueTracks: DeviceTrack[]) => void;
   onPlayAll: (queueTracks: DeviceTrack[], shuffle: boolean) => void;
   onEditId3: (track: DeviceTrack) => void;
+  sortPreference: DeviceSortPreference;
+  onChangeSort: (next: DeviceSortPreference) => void;
 }
 
 function isMp3Track(track: DeviceTrack): boolean {
@@ -120,9 +126,6 @@ function normalizeSearch(value: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
 }
-
-type DeviceSortField = 'title' | 'fileName' | 'date' | 'size' | 'artist' | 'duration';
-type DeviceSortDirection = 'asc' | 'desc';
 
 function formatFileSizeShort(bytes?: number): string | null {
   if (!bytes || bytes <= 0) return null;
@@ -166,15 +169,18 @@ export function DeviceMusicView({
   onPlayTrack,
   onPlayAll,
   onEditId3,
+  sortPreference,
+  onChangeSort,
 }: DeviceMusicViewProps) {
   const [query, setQuery] = useState('');
-  const [sortField, setSortField] = useState<DeviceSortField>('title');
-  const [sortDir, setSortDir] = useState<DeviceSortDirection>('asc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [sortMenuAlign, setSortMenuAlign] = useState<'left' | 'right'>('left');
   const sortContainerRef = useRef<HTMLDivElement | null>(null);
   const webFilesInputRef = useRef<HTMLInputElement | null>(null);
   const webFolderInputRef = useRef<HTMLInputElement | null>(null);
 
+  const sortField = sortPreference.field;
+  const sortDir = sortPreference.direction;
   const isNative = isAndroidNative();
 
   useEffect(() => {
@@ -228,12 +234,41 @@ export function DeviceMusicView({
 
   const handleSelectSortField = (field: DeviceSortField) => {
     if (sortField === field) {
-      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+      onChangeSort({
+        field,
+        direction: sortDir === 'asc' ? 'desc' : 'asc',
+      });
     } else {
-      setSortField(field);
-      setSortDir(field === 'date' || field === 'size' ? 'desc' : 'asc');
+      onChangeSort({
+        field,
+        direction: field === 'date' || field === 'size' ? 'desc' : 'asc',
+      });
     }
     setSortMenuOpen(false);
+  };
+
+  const handleToggleSortMenu = () => {
+    if (sortMenuOpen) {
+      setSortMenuOpen(false);
+      return;
+    }
+    const rect = sortContainerRef.current?.getBoundingClientRect();
+    if (rect && typeof window !== 'undefined') {
+      const estMenuWidth = 220;
+      const viewportMargin = 12;
+      const fitsFromLeft = rect.left + estMenuWidth <= window.innerWidth - viewportMargin;
+      const fitsFromRight = rect.right - estMenuWidth >= viewportMargin;
+      if (fitsFromLeft) {
+        setSortMenuAlign('left');
+      } else if (fitsFromRight) {
+        setSortMenuAlign('right');
+      } else {
+        setSortMenuAlign(rect.left <= window.innerWidth / 2 ? 'left' : 'right');
+      }
+    } else {
+      setSortMenuAlign('left');
+    }
+    setSortMenuOpen(true);
   };
 
   const countLabel = query.trim()
@@ -378,7 +413,7 @@ export function DeviceMusicView({
                 <div ref={sortContainerRef} className="relative flex items-center">
                   <button
                     type="button"
-                    onClick={() => setSortMenuOpen((o) => !o)}
+                    onClick={handleToggleSortMenu}
                     aria-expanded={sortMenuOpen}
                     aria-haspopup="menu"
                     className="min-h-[44px] px-3.5 py-2 rounded-l-xl border border-black/12 dark:border-white/12 text-sm font-medium flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/5 transition-colors bg-white dark:bg-[#16191F]"
@@ -388,7 +423,12 @@ export function DeviceMusicView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                    onClick={() =>
+                      onChangeSort({
+                        field: sortField,
+                        direction: sortDir === 'asc' ? 'desc' : 'asc',
+                      })
+                    }
                     aria-label={sortDir === 'asc' ? t.deviceSortAsc : t.deviceSortDesc}
                     title={sortDir === 'asc' ? t.deviceSortAsc : t.deviceSortDesc}
                     className="min-h-[44px] min-w-[42px] px-2.5 py-2 rounded-r-xl border border-l-0 border-black/12 dark:border-white/12 text-sm font-medium flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 transition-colors bg-white dark:bg-[#16191F]"
@@ -404,7 +444,9 @@ export function DeviceMusicView({
                     <div
                       role="menu"
                       aria-label={t.deviceSortLabel}
-                      className="absolute right-0 top-full mt-1.5 z-30 min-w-[200px] rounded-xl bg-white dark:bg-[#1C2028] border border-black/10 dark:border-white/12 shadow-lg py-1.5"
+                      className={`absolute ${
+                        sortMenuAlign === 'right' ? 'right-0' : 'left-0'
+                      } top-full mt-1.5 z-30 min-w-[200px] max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto rounded-xl bg-white dark:bg-[#1C2028] border border-black/10 dark:border-white/12 shadow-lg py-1.5`}
                     >
                       <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF]">
                         {t.deviceSortLabel}

@@ -1,8 +1,12 @@
 package com.dimenuvel.musak;
 
 import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -15,17 +19,20 @@ import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.CommandButton;
 import androidx.media3.session.DefaultMediaNotificationProvider;
+import androidx.media3.session.MediaNotification;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionResult;
+import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import java.util.Collections;
 
 public class MusakPlaybackService extends MediaSessionService {
-    private static final String CHANNEL_ID = "musak_playback_channel";
+    private static final String CHANNEL_ID = "musak_playback_persistent_channel";
+    private static final String LEGACY_CHANNEL_ID = "musak_playback_channel";
     private static final String ACTION_STOP = "com.dimenuvel.musak.ACTION_STOP";
     public static final String ACTION_SET_EQ = "com.dimenuvel.musak.ACTION_SET_EQ";
     private static final SessionCommand STOP_COMMAND = new SessionCommand(ACTION_STOP, Bundle.EMPTY);
@@ -45,13 +52,45 @@ public class MusakPlaybackService extends MediaSessionService {
     public void onCreate() {
         super.onCreate();
 
-        DefaultMediaNotificationProvider notificationProvider =
+        ensurePersistentNotificationChannel();
+
+        DefaultMediaNotificationProvider baseProvider =
             new DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId(CHANNEL_ID)
                 .setChannelName(R.string.notification_channel_name)
                 .build();
-        notificationProvider.setSmallIcon(R.drawable.ic_stat_musak);
-        setMediaNotificationProvider(notificationProvider);
+        baseProvider.setSmallIcon(R.drawable.ic_stat_musak);
+        setMediaNotificationProvider(new MediaNotification.Provider() {
+            @NonNull
+            @Override
+            public MediaNotification createNotification(
+                @NonNull MediaSession session,
+                @NonNull ImmutableList<CommandButton> customLayout,
+                @NonNull MediaNotification.ActionFactory actionFactory,
+                @NonNull MediaNotification.Provider.Callback onNotificationChangedCallback
+            ) {
+                MediaNotification.Provider.Callback wrappedCallback =
+                    updated -> onNotificationChangedCallback.onNotificationChanged(
+                        enforcePersistentFlags(session, updated)
+                    );
+                MediaNotification created = baseProvider.createNotification(
+                    session,
+                    customLayout,
+                    actionFactory,
+                    wrappedCallback
+                );
+                return enforcePersistentFlags(session, created);
+            }
+
+            @Override
+            public boolean handleCustomCommand(
+                @NonNull MediaSession session,
+                @NonNull String action,
+                @NonNull Bundle extras
+            ) {
+                return baseProvider.handleCustomCommand(session, action, extras);
+            }
+        });
 
         AudioAttributes audioAttributes = new AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -104,6 +143,41 @@ public class MusakPlaybackService extends MediaSessionService {
         mediaSession.setCustomLayout(Collections.singletonList(stopButton));
     }
 
+    private void ensurePersistentNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) {
+                try {
+                    nm.deleteNotificationChannel(LEGACY_CHANNEL_ID);
+                } catch (Exception ignored) {
+                }
+                NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                );
+                channel.setSound(null, null);
+                channel.enableVibration(false);
+                channel.enableLights(false);
+                channel.setShowBadge(false);
+                channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                nm.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    @SuppressLint("UnsafeOptInUsageError")
+    private MediaNotification enforcePersistentFlags(
+        @NonNull MediaSession session,
+        @NonNull MediaNotification mediaNotification
+    ) {
+        if (isSongActive(session.getPlayer())) {
+            mediaNotification.notification.flags |=
+                Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR;
+        }
+        return mediaNotification;
+    }
+
     private boolean isSongActive(@Nullable Player p) {
         if (p == null || p.getMediaItemCount() == 0) {
             return false;
@@ -150,7 +224,7 @@ public class MusakPlaybackService extends MediaSessionService {
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
         Player p = mediaSession != null ? mediaSession.getPlayer() : null;
-        if (p == null || !p.getPlayWhenReady() || p.getMediaItemCount() == 0) {
+        if (!isSongActive(p)) {
             stopAndClearNotification();
             stopSelf();
         }

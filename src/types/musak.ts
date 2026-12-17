@@ -96,6 +96,14 @@ export interface EqualizerSettings {
   tuningHz: TuningReferenceHz;
 }
 
+export type DeviceSortField = 'title' | 'fileName' | 'date' | 'size' | 'artist' | 'duration';
+export type DeviceSortDirection = 'asc' | 'desc';
+
+export interface DeviceSortPreference {
+  field: DeviceSortField;
+  direction: DeviceSortDirection;
+}
+
 export interface DeviceTrack {
   id: string;
   title: string;
